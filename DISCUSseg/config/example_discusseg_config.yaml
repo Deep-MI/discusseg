@@ -1,0 +1,147 @@
+# ============================================================================
+# DISCUSseg — example training config (one plane).
+# ============================================================================
+# Train one segmentation plane (axial / coronal / sagittal). Copy this file
+# once per plane, set DATA.PLANE accordingly, and adjust paths + hyperparameters
+# for your site.
+#
+# - {} placeholders in DATA.* paths are filled in per subject id at runtime,
+#   so e.g. "/my/data/{}/dwi.nii.gz" becomes "/my/data/123456/dwi.nii.gz".
+# - Subject ids in PARTICIPANT_IDS.{TRAIN,VAL,TEST} are passed through {}
+#   substitution. Use integers or strings — both are coerced to str.
+# - Anything not set here falls back to DISCUSseg/config/defaults.py.
+# ============================================================================
+
+MODEL:
+  MODEL_NAME: "FastSurferVINN"
+  # Number of segmentation classes for THIS plane. Sagittal uses the
+  # left/right-merged label space (smaller). Sagittal=52 (DKT), axial/coronal=80
+  # in our reference setup — adjust for your label scheme.
+  NUM_CLASSES: 80
+  LOSS_FUNC: "combined"
+  NUM_FILTERS: 142
+  NUM_FILTERS_INTERPOL: 32
+  NUM_BLOCKS: 5
+  # Input channels per slice: B0_SLICES (mean-b0 thick stack) + DISCUS latent_dim.
+  # With B0_SLICES=3 and the encoder ending at latent_dim=16, that's 3+16=19.
+  NUM_CHANNELS: 19
+  KERNEL_H: 3
+  KERNEL_W: 3
+  HEIGHT: 256
+  WIDTH: 256
+  BASE_RES: 1.0
+  OUT_TENSOR_WIDTH: 256
+  OUT_TENSOR_HEIGHT: 256
+
+DISCUS_MODEL:
+  # Load a pretrained DISCUS encoder checkpoint at startup.
+  PRETRAINED: true
+  PRETRAINED_INITIALIZE_FROM: "/path/to/pretrained_discus_encoder.pkl"  # <— specify
+
+  # Training mode: pick exactly one.
+  SINGLE_TASK: true       # standard mode: train segmentation with frozen DISCUS features.
+  DUAL_TASK:   false      # also optimizes the DISCUS reconstruction loss; needs decoder weights.
+
+  # Single-task subsampling / rotation augmentation (ignored in dual-task mode,
+  # which hardcodes its own per-pass settings inside _run_discus).
+  #   SINGLE_TASK_ROTATION    : "voxel" | null
+  #   SINGLE_TASK_SUBSAMPLING : "voxel" | "slice" | "fixed"
+  SINGLE_TASK_ROTATION: null
+  SINGLE_TASK_SUBSAMPLING: "slice"
+
+  ORIGIN_AUGMENTATION: true
+
+  # DWI indices used during validation (and at inference if subsampling="fixed").
+  # Length = number of DWIs the encoder consumes during eval. Pick a representative
+  # subset of your acquisition scheme. Leave empty [] if you only do training.
+  VALIDATION_INDICES: []   # <— specify, e.g. [0, 2, 5, 7, 12, 17, ...]
+
+  QUERY_FRACTION: 0.4
+
+  # DISCUS encoder/decoder geometry. Must match the pretrained checkpoint.
+  SI_DIMS:      [3, 64, 64, 64, 64]
+  ENCODER_DIMS: [[66, 64, 64, 64], [128, 64, 64, 64], [128, 64, 64, 16]]
+  DECODER_DIMS: [81, 64, 64, 1]
+
+  CHECKPOINTING_SI:      true
+  CHECKPOINTING_ENCODER: false
+  CHECKPOINTING_DECODER: false
+
+  # Epoch at which to start training the DISCUS encoder jointly with the
+  # segmentation head. Set higher than NUM_EPOCHS to keep DISCUS frozen.
+  TRAIN_DISCUS_FROM_EPOCH: 10000
+
+DATA:
+  PLANE: "axial"        # one of: "axial", "coronal", "sagittal"
+
+  # ---- Per-subject input templates (use {} for subject id substitution) -----
+  # Two-channel input convention:
+  #   [0]: mean b=0 image
+  #   [1]: DWI volume (NUM_DWI channels)
+  INPUT_IMGDATA:
+    - "/path/to/{}/mean_b0.nii.gz"          # <— specify
+    - "/path/to/{}/dwi_normalized.nii.gz"   # <— specify
+
+  # Per-subject auxiliary inputs:
+  MASK:  "/path/to/{}/brain_mask.nii.gz"    # <— specify  (binary brain mask)
+  BVECS: "/path/to/{}/bvecs"                # <— specify  (FSL bvecs)
+  BVALS: "/path/to/{}/bvals"                # <— specify  (FSL bvals)
+
+  # Per-subject ground-truth labels + per-voxel loss weights.
+  # AXI_COR templates are used when PLANE is "axial" or "coronal"; SAG when "sagittal".
+  LABELS_AXI_COR:  "/path/to/{}/labels_axi_cor.nii.gz"   # <— specify
+  LABELS_SAG:      "/path/to/{}/labels_sag.nii.gz"       # <— specify
+  WEIGHTS_AXI_COR: "/path/to/{}/weights_axi_cor.nii.gz"  # <— specify
+  WEIGHTS_SAG:     "/path/to/{}/weights_sag.nii.gz"      # <— specify
+
+  # Number of channels in each volume.
+  B0_SLICES: 3          # mean-b0 thick stack (center ± offset)
+  NUM_DWI:   90         # <— specify  (DWI count per subject)
+
+  # Set >0 to debug with a subset (e.g. 1 = use only the first subject).
+  RESTRICT_SUBJECTS: 0
+
+  IMG_EDGE_LENGTH: 256
+  PADDED_SIZE:     256
+  AUG:             ["None", "Gaussian"]
+
+PARTICIPANT_IDS:
+  # Subject ids substituted into the DATA.* path templates above.
+  # Provide non-overlapping lists for TRAIN / VAL / TEST.
+  TRAIN: []   # <— specify, e.g. [100307, 100408, ...]
+  VAL:   []   # <— specify
+  TEST:  []   # <— specify (only used by inference / run_prediction.py)
+
+TRAIN:
+  BATCH_SIZE:     16
+  VAL_BATCH_SIZE: 16
+  NUM_EPOCHS:     80
+  NUM_WORKERS:    8
+  LOG_INTERVAL:   50
+  CHECKPOINT_PERIOD: 1
+  RESUME:         false
+  RESUME_EXPR_NUM: "FastSurferVINN"
+  FINE_TUNE:      false
+
+TEST:
+  BATCH_SIZE: 16
+
+DATA_LOADER:
+  NUM_WORKERS: 8
+  PIN_MEMORY:  true
+
+OPTIMIZER:
+  BASE_LR:           0.01
+  LR_SCHEDULER:      "cosineWarmRestarts"
+  ETA_MIN:           0.0001
+  T_ZERO:            10
+  T_MULT:            2
+  WEIGHT_DECAY:      0.0001
+  OPTIMIZING_METHOD: "adamW"
+
+NUM_GPUS: 1
+RNG_SEED: 1
+
+# Output root. The experiment-specific subdir is created by run_model.py.
+LOG_DIR:  "./experiments"   # <— optional override
+EXPR_NUM: "FastSurferVINN"

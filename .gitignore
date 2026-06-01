@@ -1,0 +1,12 @@
+/BUILD.info
+/.idea/**
+/.dockerignore
+/REFACTOR_NOTES.md
+/rough_work/**
+/smoke_test/
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
